@@ -240,6 +240,24 @@ namespace RTC
 			explicit ProbeController(ProbeControllerOptions options);
 
 			/**
+			 * For the `bwe` trace only. Returns a name because `State` is private.
+			 */
+			const char* GetTraceStateName() const
+			{
+				switch (this->state)
+				{
+					case State::INIT:
+						return "init";
+					case State::WAITING_FOR_PROBING_RESULT:
+						return "waiting";
+					case State::PROBING_COMPLETE:
+						return "complete";
+				}
+
+				return "init";
+			}
+
+			/**
 			 * Bounds set by the application, plus the bitrate to start from.
 			 *
 			 * @param maxBitrate - `Types::BitrateInfinite` for no limit, in which case

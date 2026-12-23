@@ -288,7 +288,7 @@ namespace RTC
 		virtual void DistributeAvailableOutgoingBitrate() final;
 		virtual void ComputeOutgoingDesiredBitrate() final;
 		virtual void EmitTraceEventProbationType(RTC::RTP::Packet* packet) const final;
-		virtual void EmitTraceEventBweType() const final;
+		virtual void EmitTraceEventBweType(bool periodic = false) const final;
 
 		/* Pure virtual methods inherited from RTC::Producer::Listener. */
 	public:
@@ -465,6 +465,9 @@ namespace RTC
 		size_t maxSendMessageSize;
 		size_t maxReceiveMessageSize;
 		TraceEventTypes traceEventTypes;
+		// Emits the `bwe` trace every few seconds while that trace is enabled, so a
+		// target that stopped moving still shows. Created when first needed.
+		std::unique_ptr<TimerHandleInterface> bweTraceTimer;
 #ifdef MS_RTC_LOGGER_SEND_BURST
 		RTC::RtcLogger::SendBurst sendBurstLogger;
 		// Allocated by this.

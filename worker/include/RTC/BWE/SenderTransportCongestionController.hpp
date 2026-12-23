@@ -252,6 +252,29 @@ namespace RTC
 			 */
 			int64_t GetAvailableBitrate() const;
 
+			/**
+			 * What the `bwe` trace reports about the control loop. Reading it changes
+			 * nothing.
+			 */
+			struct TraceState
+			{
+				int64_t delayBasedBitrate{ 0 };
+				Types::BandwidthUsage delayBasedState{ Types::BandwidthUsage::NORMAL };
+				int64_t delayBasedLimit{ 0 };
+				std::optional<int64_t> acknowledgedBitrate;
+				LossBasedController::State lossBasedState{ LossBasedController::State::DELAY_BASED_ESTIMATE };
+				int64_t lossBasedBitrate{ 0 };
+				int64_t lossBasedCandidateUpperBound{ 0 };
+				uint8_t fractionLost{ 0 };
+				int64_t rttUs{ 0 };
+				bool inAlr{ false };
+				bool probingEnabled{ false };
+				const char* probeState{ "init" };
+				bool firstTransportFeedbackReceived{ false };
+			};
+
+			TraceState GetTraceState() const;
+
 			/* Pure virtual methods inherited from ProbingScheduler::Listener. */
 		public:
 			void OnProbingSchedulerSendRtpPacket(

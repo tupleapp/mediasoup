@@ -1420,12 +1420,40 @@ function parseBweTraceInfo(binary: FbsTransport.BweTraceInfo): {
 	minBitrate: number;
 	maxBitrate: number;
 	availableBitrate: number;
+	periodic: boolean;
+	delayBasedBitrate: number;
+	delayBasedState: string | null;
+	delayBasedLimit: number;
+	acknowledgedBitrate: number;
+	lossBasedState: string | null;
+	lossBasedBitrate: number;
+	lossBasedCandidateUpperBound: number;
+	fractionLost: number;
+	rttMs: number;
+	inAlr: boolean;
+	probingEnabled: boolean;
+	probeState: string | null;
+	firstFeedbackReceived: boolean;
 } {
 	return {
 		desiredBitrate: Number(binary.desiredBitrate()),
 		minBitrate: Number(binary.minBitrate()),
 		maxBitrate: Number(binary.maxBitrate()),
 		availableBitrate: Number(binary.availableBitrate()),
+		periodic: binary.periodic(),
+		delayBasedBitrate: Number(binary.delayBasedBitrate()),
+		delayBasedState: binary.delayBasedState(),
+		delayBasedLimit: Number(binary.delayBasedLimit()),
+		acknowledgedBitrate: Number(binary.acknowledgedBitrate()),
+		lossBasedState: binary.lossBasedState(),
+		lossBasedBitrate: Number(binary.lossBasedBitrate()),
+		lossBasedCandidateUpperBound: Number(binary.lossBasedCandidateUpperBound()),
+		fractionLost: binary.fractionLost(),
+		rttMs: binary.rttMs(),
+		inAlr: binary.inAlr(),
+		probingEnabled: binary.probingEnabled(),
+		probeState: binary.probeState(),
+		firstFeedbackReceived: binary.firstFeedbackReceived(),
 	};
 }
 

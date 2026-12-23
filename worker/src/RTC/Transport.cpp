@@ -41,6 +41,9 @@ namespace RTC
 	static constexpr int64_t AbsoluteMinBitrate{ 30000 };
 	// Bitrate the outgoing target starts at when the API does not say (bps).
 	static constexpr int64_t DefaultInitialAvailableOutgoingBitrate{ 600000 };
+	// How often the `bwe` trace is emitted while it is enabled, besides on every
+	// change of the target.
+	static constexpr uint64_t BweTraceIntervalMs{ 2000 };
 #ifdef MS_RTC_LOGGER_SEND_BURST
 	// How often the distribution of send bursts is printed.
 	static constexpr int64_t SendBurstLogIntervalMs{ 5000 };
@@ -1188,6 +1191,21 @@ namespace RTC
 				}
 
 				this->traceEventTypes = newTraceEventTypes;
+
+				if (this->traceEventTypes.bwe)
+				{
+					if (!this->bweTraceTimer)
+					{
+						this->bweTraceTimer = std::unique_ptr<TimerHandleInterface>(
+						  this->shared->CreateTimer(this, "transport-bwe-trace"));
+					}
+
+					this->bweTraceTimer->Start(BweTraceIntervalMs, BweTraceIntervalMs);
+				}
+				else if (this->bweTraceTimer)
+				{
+					this->bweTraceTimer->Stop();
+				}
 
 				request->Accept();
 
@@ -2544,7 +2562,7 @@ namespace RTC
 		  notification);
 	}
 
-	void Transport::EmitTraceEventBweType() const
+	void Transport::EmitTraceEventBweType(bool periodic) const
 	{
 		MS_TRACE();
 
@@ -2555,12 +2573,66 @@ namespace RTC
 
 		MS_ASSERT(this->senderTransportCongestionController, "no SenderTransportCongestionController");
 
-		const auto traceInfo = FBS::Transport::CreateBweTraceInfo(
-		  this->shared->GetChannelNotifier()->GetBufferBuilder(),
+		const auto state = this->senderTransportCongestionController->GetTraceState();
+		auto& builder    = this->shared->GetChannelNotifier()->GetBufferBuilder();
+
+		const char* delayBasedState{ "normal" };
+
+		switch (state.delayBasedState)
+		{
+			case RTC::BWE::Types::BandwidthUsage::NORMAL:
+				delayBasedState = "normal";
+				break;
+			case RTC::BWE::Types::BandwidthUsage::UNDERUSING:
+				delayBasedState = "underusing";
+				break;
+			case RTC::BWE::Types::BandwidthUsage::OVERUSING:
+				delayBasedState = "overusing";
+				break;
+		}
+
+		const char* lossBasedState{ "delay-based" };
+
+		switch (state.lossBasedState)
+		{
+			case RTC::BWE::LossBasedController::State::INCREASING:
+				lossBasedState = "increasing";
+				break;
+			case RTC::BWE::LossBasedController::State::DECREASING:
+				lossBasedState = "decreasing";
+				break;
+			case RTC::BWE::LossBasedController::State::DELAY_BASED_ESTIMATE:
+				lossBasedState = "delay-based";
+				break;
+		}
+
+		// Infinite or unknown bitrates are reported as 0.
+		const auto bps = [](int64_t bitrate) -> uint64_t
+		{
+			return bitrate <= 0 || bitrate >= RTC::BWE::Types::BitrateInfinite ? 0
+			                                                                    : static_cast<uint64_t>(bitrate);
+		};
+
+		const auto traceInfo = FBS::Transport::CreateBweTraceInfoDirect(
+		  builder,
 		  static_cast<uint64_t>(this->outgoingDesiredBitrate),
 		  static_cast<uint64_t>(this->minOutgoingBitrate),
 		  static_cast<uint64_t>(this->maxOutgoingBitrate),
-		  static_cast<uint64_t>(this->senderTransportCongestionController->GetAvailableBitrate()));
+		  static_cast<uint64_t>(this->senderTransportCongestionController->GetAvailableBitrate()),
+		  periodic,
+		  bps(state.delayBasedBitrate),
+		  delayBasedState,
+		  bps(state.delayBasedLimit),
+		  bps(state.acknowledgedBitrate.value_or(0)),
+		  lossBasedState,
+		  bps(state.lossBasedBitrate),
+		  bps(state.lossBasedCandidateUpperBound),
+		  state.fractionLost,
+		  static_cast<uint32_t>(std::max<int64_t>(state.rttUs / 1000, 0)),
+		  state.inAlr,
+		  state.probingEnabled,
+		  state.probeState,
+		  state.firstTransportFeedbackReceived);
 
 		auto notification = FBS::Transport::CreateTraceNotification(
 		  this->shared->GetChannelNotifier()->GetBufferBuilder(),
@@ -3479,6 +3551,14 @@ namespace RTC
 			intervalMs = (intervalMs * Utils::Crypto::GetRandomUInt<uint16_t>(10, 15)) / 10;
 
 			this->rtcpTimer->Start(intervalMs);
+		}
+		else if (this->bweTraceTimer && timer == this->bweTraceTimer.get())
+		{
+			// No estimate exists before the first Consumer.
+			if (this->senderTransportCongestionController)
+			{
+				EmitTraceEventBweType(/*periodic*/ true);
+			}
 		}
 #ifdef MS_RTC_LOGGER_SEND_BURST
 		else if (timer == this->sendBurstLoggerTimer.get())

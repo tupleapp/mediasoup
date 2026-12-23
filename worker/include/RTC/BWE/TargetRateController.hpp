@@ -237,6 +237,30 @@ namespace RTC
 				return this->lossBasedState;
 			}
 
+			/**
+			 * For the `bwe` trace only.
+			 */
+			int64_t GetTraceDelayBasedLimit() const
+			{
+				return this->delayBasedLimit;
+			}
+
+			/**
+			 * For the `bwe` trace only.
+			 */
+			LossBasedController::Result GetTraceLossBasedResult() const
+			{
+				return this->lossBasedController.GetResult();
+			}
+
+			/**
+			 * For the `bwe` trace only.
+			 */
+			int64_t GetTraceLossBasedCandidateUpperBound() const
+			{
+				return this->lossBasedController.GetTraceCandidateUpperBound();
+			}
+
 		private:
 			/**
 			 * Whether the target is still allowed to just follow the bounds because

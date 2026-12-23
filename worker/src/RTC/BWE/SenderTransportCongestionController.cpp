@@ -440,6 +440,29 @@ namespace RTC
 			  this, packet, sequenceNumber);
 		}
 
+		SenderTransportCongestionController::TraceState SenderTransportCongestionController::GetTraceState() const
+		{
+			MS_TRACE();
+
+			const auto lossBasedResult = this->targetRateController.GetTraceLossBasedResult();
+
+			return TraceState{
+				.delayBasedBitrate              = this->delayBasedBwe.GetLastEstimate(),
+				.delayBasedState                = this->delayBasedBwe.GetLastState(),
+				.delayBasedLimit                = this->targetRateController.GetTraceDelayBasedLimit(),
+				.acknowledgedBitrate            = this->acknowledgedBitrateEstimator.GetBitrate(),
+				.lossBasedState                 = this->targetRateController.GetLossBasedState(),
+				.lossBasedBitrate               = lossBasedResult.bitrate,
+				.lossBasedCandidateUpperBound   = this->targetRateController.GetTraceLossBasedCandidateUpperBound(),
+				.fractionLost                   = this->targetRateController.GetFractionLost(),
+				.rttUs                          = this->targetRateController.GetRttUs(),
+				.inAlr                          = this->alrDetector.GetAlrStartTimeUs().has_value(),
+				.probingEnabled                 = this->enableProbing,
+				.probeState                     = this->probeController.GetTraceStateName(),
+				.firstTransportFeedbackReceived = this->firstTransportFeedbackReceived
+			};
+		}
+
 		void SenderTransportCongestionController::OnTimer(TimerHandleInterface* timer)
 		{
 			MS_TRACE();

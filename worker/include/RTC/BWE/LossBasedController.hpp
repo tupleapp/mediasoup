@@ -475,6 +475,15 @@ namespace RTC
 			 */
 			Result GetResult() const;
 
+			/**
+			 * For the `bwe` trace only: the highest candidate the estimate may move to
+			 * now, which is where the bound on growth while loss limited shows.
+			 */
+			int64_t GetTraceCandidateUpperBound() const
+			{
+				return GetCandidateBitrateUpperBound();
+			}
+
 			void SetAcknowledgedBitrate(int64_t acknowledgedBitrate);
 
 			void SetBitrateLimits(int64_t minBitrate, int64_t maxBitrate);

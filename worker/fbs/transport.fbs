@@ -257,6 +257,21 @@ table BweTraceInfo {
     min_bitrate: uint64;
     max_bitrate: uint64;
     available_bitrate: uint64;
+    // Added for staging diagnostics; appended so older readers still parse it.
+    periodic: bool;
+    delay_based_bitrate: uint64;
+    delay_based_state: string;
+    delay_based_limit: uint64;
+    acknowledged_bitrate: uint64;
+    loss_based_state: string;
+    loss_based_bitrate: uint64;
+    loss_based_candidate_upper_bound: uint64;
+    fraction_lost: uint8;
+    rtt_ms: uint32;
+    in_alr: bool;
+    probing_enabled: bool;
+    probe_state: string;
+    first_feedback_received: bool;
 }
 
 table ProbationTraceInfo {
