@@ -18,6 +18,9 @@ namespace RTC
 		static constexpr int64_t InitHoldDurationUs{ 300 * 1000 };
 		// How long a hold may last no matter how many have piled up.
 		static constexpr int64_t MaxHoldDurationUs{ 60 * 1000 * 1000 };
+		// Average observed loss from which the result of a probe is not trusted, since
+		// streams brought back into that much loss would be dropped right away.
+		static constexpr double MaxLossRatioToProbe{ 0.1 };
 
 		/**
 		 * Loss to expect from a link described by the given pair of values while
@@ -305,6 +308,25 @@ namespace RTC
 
 			this->currentBestEstimate.lossLimitedBitrate = bitrate;
 			this->result = { .bitrate = bitrate, .state = State::DELAY_BASED_ESTIMATE };
+		}
+
+		void LossBasedController::SetProbeBitrate(int64_t bitrate)
+		{
+			MS_TRACE();
+
+			if (
+			  this->result.state != State::DELAY_BASED_ESTIMATE && IsLossLowEnoughToProbe() &&
+			  bitrate > this->currentBestEstimate.lossLimitedBitrate)
+			{
+				SetBitrateEstimate(bitrate);
+			}
+		}
+
+		bool LossBasedController::IsLossLowEnoughToProbe() const
+		{
+			MS_TRACE();
+
+			return this->averageReportedLossRatio < MaxLossRatioToProbe;
 		}
 
 		void LossBasedController::UpdateBitrateEstimate(

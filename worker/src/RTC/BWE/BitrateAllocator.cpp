@@ -18,7 +18,8 @@ namespace RTC
 
 		/* Instance methods. */
 
-		void BitrateAllocator::Distribute(int64_t availableBitrate, const std::vector<Candidate*>& candidates)
+		int64_t BitrateAllocator::Distribute(
+		  int64_t availableBitrate, const std::vector<Candidate*>& candidates)
 		{
 			MS_TRACE();
 
@@ -30,6 +31,8 @@ namespace RTC
 			entries.reserve(candidates.size());
 
 			int64_t totalWeight{ 0 };
+			// What the candidates that have nothing to choose take.
+			int64_t fixedBitrate{ 0 };
 
 			for (auto* candidate : candidates)
 			{
@@ -51,6 +54,8 @@ namespace RTC
 				// priced at zero.
 				if (bitrateOptions.options.size() == 1)
 				{
+					fixedBitrate += bitrateOptions.options.front().bitrate;
+
 					continue;
 				}
 
@@ -72,7 +77,7 @@ namespace RTC
 
 			if (entries.empty())
 			{
-				return;
+				return 0;
 			}
 
 			std::ranges::sort(
@@ -160,6 +165,34 @@ namespace RTC
 			}
 
 			this->numDistributions++;
+
+			return GetResumeBitrate(entries, fixedBitrate);
+		}
+
+		int64_t BitrateAllocator::GetResumeBitrate(const std::vector<Entry>& entries, int64_t fixedBitrate)
+		{
+			MS_TRACE();
+
+			int64_t resumeBitrate{ fixedBitrate };
+			bool isAnyDropped{ false };
+
+			for (const auto& entry : entries)
+			{
+				const int64_t firstBitrate = entry.options.at(1).bitrate;
+
+				if (entry.option > 0)
+				{
+					resumeBitrate += firstBitrate;
+				}
+				else
+				{
+					// It is now running at nothing, so coming back costs the margin too.
+					resumeBitrate += BitrateUtils::ApplyBitrateFactor(firstBitrate, HysteresisFactor);
+					isAnyDropped = true;
+				}
+			}
+
+			return isAnyDropped ? resumeBitrate : 0;
 		}
 
 		int64_t BitrateAllocator::ClimbWith(Entry& entry, int64_t bitrate)

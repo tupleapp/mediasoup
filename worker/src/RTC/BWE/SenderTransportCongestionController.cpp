@@ -304,7 +304,7 @@ namespace RTC
 				// setting it clears what the delay based path had.
 				if (result.probe)
 				{
-					this->targetRateController.SetSendBitrate(result.targetBitrate);
+					this->targetRateController.SetProbeBitrate(result.targetBitrate);
 				}
 
 				this->targetRateController.SetDelayBasedEstimate(result.targetBitrate);
@@ -403,6 +403,13 @@ namespace RTC
 			AddProbeClusters(this->probeController.OnMaxTotalAllocatedBitrate(desiredBitrate, nowUs));
 
 			ApplyPendingUpdate();
+		}
+
+		void SenderTransportCongestionController::SetResumeBitrate(int64_t resumeBitrate)
+		{
+			MS_TRACE();
+
+			this->probeController.SetResumeBitrate(resumeBitrate);
 		}
 
 		void SenderTransportCongestionController::SetPacketOverhead(size_t packetOverhead)
@@ -517,6 +524,9 @@ namespace RTC
 			// something nobody is measuring, so it waits for the first feedback.
 			this->probeController.SetAlrStartTimeUs(
 			  this->firstTransportFeedbackReceived ? this->alrDetector.GetAlrStartTimeUs() : std::nullopt);
+
+			this->probeController.SetLossLowEnoughToProbe(
+			  this->targetRateController.IsLossLowEnoughToProbe());
 
 			AddProbeClusters(this->probeController.Process(nowUs));
 

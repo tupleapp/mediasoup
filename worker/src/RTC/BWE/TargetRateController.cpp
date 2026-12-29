@@ -152,6 +152,15 @@ namespace RTC
 			this->minBitrateHistory.clear();
 		}
 
+		void TargetRateController::SetProbeBitrate(int64_t bitrate)
+		{
+			MS_TRACE();
+
+			SetSendBitrate(bitrate);
+
+			this->lossBasedController.SetProbeBitrate(bitrate);
+		}
+
 		void TargetRateController::SetDelayBasedEstimate(int64_t bitrate)
 		{
 			MS_TRACE();

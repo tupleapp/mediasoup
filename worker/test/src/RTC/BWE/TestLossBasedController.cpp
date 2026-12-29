@@ -1169,6 +1169,57 @@ SCENARIO("BWE LossBasedController", "[bwe][lossbasedcontroller]")
 		REQUIRE(lossBasedController.GetResult().bitrate == 720000);
 	}
 
+	SECTION("a probe raises the estimate that loss was holding, once that loss is gone")
+	{
+		RTC::BWE::LossBasedController lossBasedController(shortObservationOptions);
+
+		lossBasedController.SetBitrateEstimate(600000);
+
+		lossBasedController.UpdateBitrateEstimate(
+		  createResults(/*firstSendTimeUs*/ 0, /*numPackets*/ 2, /*numLostPackets*/ 2),
+		  RTC::BWE::Types::BitrateInfinite,
+		  /*inAlr*/ false);
+
+		const auto result = lossBasedController.GetResult();
+
+		REQUIRE(result.bitrate < 600000);
+		REQUIRE(result.state == RTC::BWE::LossBasedController::State::DECREASING);
+
+		// With that much loss it says nothing.
+		REQUIRE(lossBasedController.IsLossLowEnoughToProbe() == false);
+
+		lossBasedController.SetProbeBitrate(1000000);
+
+		REQUIRE(lossBasedController.GetResult().bitrate == result.bitrate);
+
+		// The window holds two observations, so this leaves the loss out of it.
+		for (int i{ 1 }; i <= 2; ++i)
+		{
+			lossBasedController.UpdateBitrateEstimate(
+			  createResults(i * 2 * ObservationDurationLowerBoundUs, /*numPackets*/ 2, /*numLostPackets*/ 0),
+			  RTC::BWE::Types::BitrateInfinite,
+			  /*inAlr*/ false);
+		}
+
+		const auto resultWithoutLoss = lossBasedController.GetResult();
+
+		REQUIRE(lossBasedController.IsLossLowEnoughToProbe() == true);
+		REQUIRE(resultWithoutLoss.bitrate < 600000);
+		REQUIRE(resultWithoutLoss.state != RTC::BWE::LossBasedController::State::DELAY_BASED_ESTIMATE);
+
+		// A probe that measured less than the estimate doesn't bring it down.
+		lossBasedController.SetProbeBitrate(1000);
+
+		REQUIRE(lossBasedController.GetResult().bitrate == resultWithoutLoss.bitrate);
+
+		lossBasedController.SetProbeBitrate(1000000);
+
+		REQUIRE(lossBasedController.GetResult().bitrate == 1000000);
+		REQUIRE(
+		  lossBasedController.GetResult().state ==
+		  RTC::BWE::LossBasedController::State::DELAY_BASED_ESTIMATE);
+	}
+
 	SECTION("this controller can be kept from taking over during the start phase")
 	{
 		const RTC::BWE::LossBasedController::LossBasedControllerOptions notInStartPhaseOptions{
