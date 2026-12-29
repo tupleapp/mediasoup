@@ -304,7 +304,7 @@ namespace RTC
 				// setting it clears what the delay based path had.
 				if (result.probe)
 				{
-					this->targetRateController.SetProbeBitrate(result.targetBitrate);
+					this->targetRateController.SetProbeBitrate(result.targetBitrate, feedbackTimeUs);
 				}
 
 				this->targetRateController.SetDelayBasedEstimate(result.targetBitrate);
@@ -526,7 +526,9 @@ namespace RTC
 			  this->firstTransportFeedbackReceived ? this->alrDetector.GetAlrStartTimeUs() : std::nullopt);
 
 			this->probeController.SetLossLowEnoughToProbe(
-			  this->targetRateController.IsLossLowEnoughToProbe());
+			  this->targetRateController.IsLossLowEnoughToProbe(nowUs));
+			this->probeController.SetHasRecentObservation(
+			  this->targetRateController.HasRecentObservation(nowUs));
 
 			AddProbeClusters(this->probeController.Process(nowUs));
 

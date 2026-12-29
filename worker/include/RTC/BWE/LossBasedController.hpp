@@ -494,13 +494,20 @@ namespace RTC
 			 *   may never deliver enough for any of them to fit again, so a probe is
 			 *   the only thing that can tell that the link has recovered.
 			 */
-			void SetProbeBitrate(int64_t bitrate);
+			void SetProbeBitrate(int64_t bitrate, int64_t nowUs);
 
 			/**
-			 * Whether the loss observed lately is low enough for a probe to measure
-			 * the link rather than that loss.
+			 * Whether anything has been observed lately. With nothing being sent there
+			 * is nothing to observe, and what was measured before says little about
+			 * the link by now.
 			 */
-			bool IsLossLowEnoughToProbe() const;
+			bool HasRecentObservation(int64_t nowUs) const;
+
+			/**
+			 * Whether the loss observed lately, if any, is low enough for a probe to
+			 * measure the link rather than that loss.
+			 */
+			bool IsLossLowEnoughToProbe(int64_t nowUs) const;
 
 			/**
 			 * Feed the results of a feedback message.

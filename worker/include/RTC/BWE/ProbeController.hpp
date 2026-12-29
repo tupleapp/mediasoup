@@ -296,6 +296,15 @@ namespace RTC
 				this->lossLowEnoughToProbe = lossLowEnoughToProbe;
 			}
 
+			/**
+			 * Whether what limits the estimate was observed lately. It stays as it was
+			 * while nothing is being sent, so it can't hold those bursts back then.
+			 */
+			void SetHasRecentObservation(bool hasRecentObservation)
+			{
+				this->hasRecentObservation = hasRecentObservation;
+			}
+
 			void SetAlrStartTimeUs(std::optional<int64_t> alrStartTimeUs)
 			{
 				this->alrStartTimeUs = alrStartTimeUs;
@@ -411,6 +420,7 @@ namespace RTC
 			// while there is none.
 			int64_t resumeBitrate{ 0 };
 			bool lossLowEnoughToProbe{ true };
+			bool hasRecentObservation{ true };
 			// How long to wait for the next burst looking for that, or no value to wait
 			// the shortest one.
 			std::optional<int64_t> resumeProbingIntervalUs;

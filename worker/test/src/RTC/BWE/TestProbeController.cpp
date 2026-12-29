@@ -1772,6 +1772,16 @@ SCENARIO("BWE ProbeController", "[bwe][probecontroller]")
 			probes = probeController.SetEstimatedBitrate(StartBitrate, cause, nowUs);
 
 			REQUIRE(probeController.Process(nowUs).empty());
+
+			// Which is no reason anymore if nothing has been observed since.
+			probeController.SetHasRecentObservation(false);
+
+			REQUIRE(probeController.Process(nowUs).size() == 1);
+
+			probeController.SetHasRecentObservation(true);
+
+			// Longer than any wait between two of those bursts.
+			nowUs += 2 * ExponentialProbingTimeoutUs;
 		}
 
 		probes = probeController.SetEstimatedBitrate(

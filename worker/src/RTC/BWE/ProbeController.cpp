@@ -603,7 +603,12 @@ namespace RTC
 				case BandwidthLimitedCause::DELAY_BASED_LIMITED_DELAY_INCREASED:
 				{
 					// The queues are filling up right now, so there is no room to look for.
-					return false;
+					if (this->hasRecentObservation)
+					{
+						return false;
+					}
+
+					break;
 				}
 
 				// NOTE: After several drops the estimate may be held for up to a minute,

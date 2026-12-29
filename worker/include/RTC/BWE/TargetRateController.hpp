@@ -176,7 +176,7 @@ namespace RTC
 			 * Place the target at the bitrate that a probe measured, which the loss
 			 * controller is told about too.
 			 */
-			void SetProbeBitrate(int64_t bitrate);
+			void SetProbeBitrate(int64_t bitrate, int64_t nowUs);
 
 			/**
 			 * Upper bound produced by the delay based path.
@@ -244,11 +244,19 @@ namespace RTC
 			}
 
 			/**
+			 * Whether anything has been observed about the link lately.
+			 */
+			bool HasRecentObservation(int64_t nowUs) const
+			{
+				return this->lossBasedController.HasRecentObservation(nowUs);
+			}
+
+			/**
 			 * Whether there is little enough loss for a probe to measure the link.
 			 */
-			bool IsLossLowEnoughToProbe() const
+			bool IsLossLowEnoughToProbe(int64_t nowUs) const
 			{
-				return this->lossBasedController.IsLossLowEnoughToProbe();
+				return this->lossBasedController.IsLossLowEnoughToProbe(nowUs);
 			}
 
 		private:
