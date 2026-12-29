@@ -1185,14 +1185,14 @@ SCENARIO("BWE LossBasedController", "[bwe][lossbasedcontroller]")
 		REQUIRE(result.bitrate < 600000);
 		REQUIRE(result.state == RTC::BWE::LossBasedController::State::DECREASING);
 
-		constexpr int64_t nowUs{ 2 * 1000 * 1000 };
+		constexpr int64_t NowUs{ 2 * 1000 * 1000 };
 
 		// With that much loss it says nothing.
-		REQUIRE(lossBasedController.IsLossLowEnoughToProbe(nowUs) == false);
+		REQUIRE(lossBasedController.IsLossLowEnoughToProbe(NowUs) == false);
 		// Unless that was long ago and nothing has been observed since.
-		REQUIRE(lossBasedController.IsLossLowEnoughToProbe(nowUs + (5 * 1000 * 1000)) == true);
+		REQUIRE(lossBasedController.IsLossLowEnoughToProbe(NowUs + (5 * 1000 * 1000)) == true);
 
-		lossBasedController.SetProbeBitrate(1000000, nowUs);
+		lossBasedController.SetProbeBitrate(1000000, NowUs);
 
 		REQUIRE(lossBasedController.GetResult().bitrate == result.bitrate);
 
@@ -1207,16 +1207,16 @@ SCENARIO("BWE LossBasedController", "[bwe][lossbasedcontroller]")
 
 		const auto resultWithoutLoss = lossBasedController.GetResult();
 
-		REQUIRE(lossBasedController.IsLossLowEnoughToProbe(nowUs) == true);
+		REQUIRE(lossBasedController.IsLossLowEnoughToProbe(NowUs) == true);
 		REQUIRE(resultWithoutLoss.bitrate < 600000);
 		REQUIRE(resultWithoutLoss.state != RTC::BWE::LossBasedController::State::DELAY_BASED_ESTIMATE);
 
 		// A probe that measured less than the estimate doesn't bring it down.
-		lossBasedController.SetProbeBitrate(1000, nowUs);
+		lossBasedController.SetProbeBitrate(1000, NowUs);
 
 		REQUIRE(lossBasedController.GetResult().bitrate == resultWithoutLoss.bitrate);
 
-		lossBasedController.SetProbeBitrate(1000000, nowUs);
+		lossBasedController.SetProbeBitrate(1000000, NowUs);
 
 		REQUIRE(lossBasedController.GetResult().bitrate == 1000000);
 		REQUIRE(
