@@ -625,6 +625,7 @@ export abstract class TransportImpl<
 		mid,
 		preferredLayers,
 		ignoreDtx = false,
+		reserveBitrate = false,
 		enableRtx,
 		pipe = false,
 		appData,
@@ -692,6 +693,7 @@ export abstract class TransportImpl<
 			paused,
 			preferredLayers,
 			ignoreDtx,
+			reserveBitrate,
 			pipe,
 		});
 
@@ -1437,6 +1439,7 @@ function createConsumeRequest({
 	paused,
 	preferredLayers,
 	ignoreDtx,
+	reserveBitrate,
 	pipe,
 }: {
 	builder: flatbuffers.Builder;
@@ -1446,6 +1449,7 @@ function createConsumeRequest({
 	paused: boolean;
 	preferredLayers?: ConsumerLayers;
 	ignoreDtx?: boolean;
+	reserveBitrate?: boolean;
 	pipe: boolean;
 }): number {
 	const rtpParametersOffset = serializeRtpParameters(builder, rtpParameters);
@@ -1509,6 +1513,7 @@ function createConsumeRequest({
 	}
 
 	ConsumeRequest.addIgnoreDtx(builder, Boolean(ignoreDtx));
+	ConsumeRequest.addReserveBitrate(builder, Boolean(reserveBitrate));
 
 	return ConsumeRequest.endConsumeRequest(builder);
 }

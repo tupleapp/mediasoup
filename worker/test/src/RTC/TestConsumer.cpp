@@ -334,3 +334,125 @@ SCENARIO("Consumer with SimpleProducerStreamManager", "[rtp][consumer]")
 		delete packet;
 	}
 }
+
+SCENARIO("Consumer with reserved bitrate", "[rtp][consumer]")
+{
+	// Tells how many of the points that a Consumer of two spatial layers with two
+	// temporal ones offers are reserved.
+	const auto getReservedOptions = [](bool reserveBitrate) -> size_t
+	{
+		constexpr uint32_t Ssrc{ 1234567890 };
+
+		int64_t nowUs{ 1000 * 1000 };
+		mocks::MockShared clockShared(/*getTimeUs*/
+		                              [&nowUs]() -> int64_t
+		                              {
+			                              return nowUs;
+		                              });
+
+		RTC::RtpEncodingParameters encoding;
+
+		encoding.ssrc            = Ssrc;
+		encoding.scalabilityMode = "L2T2";
+
+		RTC::RtpCodecParameters codec;
+
+		codec.mimeType.SetMimeType("video/VP9");
+		codec.payloadType = payloadType;
+
+		RTC::RtpParameters rtpParameters;
+
+		rtpParameters.mid        = "mid";
+		rtpParameters.rtcp.cname = "cname";
+		rtpParameters.codecs.push_back(codec);
+		rtpParameters.encodings.push_back(encoding);
+
+		flatbuffers::FlatBufferBuilder builder;
+
+		const std::vector<flatbuffers::Offset<FBS::RtpParameters::RtpEncodingParameters>> encodings{
+			encoding.FillBuffer(builder)
+		};
+
+		builder.Finish(
+		  FBS::Transport::CreateConsumeRequestDirect(
+		    builder,
+		    "consumerId",
+		    "producerId",
+		    FBS::RtpParameters::MediaKind::VIDEO,
+		    rtpParameters.FillBuffer(builder),
+		    FBS::RtpParameters::Type::SVC,
+		    std::addressof(encodings),
+		    /*paused*/ false,
+		    /*preferred_layers*/ 0,
+		    /*ignore_dtx*/ false,
+		    reserveBitrate));
+
+		RtpStreamRecvListener streamRecvListener;
+		RTC::RTP::RtpStream::Params params;
+
+		params.ssrc           = Ssrc;
+		params.clockRate      = 90000;
+		params.spatialLayers  = 2;
+		params.temporalLayers = 2;
+		params.payloadType    = payloadType;
+		params.mimeType       = codec.mimeType;
+
+		RTC::RTP::RtpStreamRecv rtpStream(
+		  std::addressof(streamRecvListener), std::addressof(clockShared), params, 0, false);
+
+		ConsumerListener listener;
+		RTC::Consumer consumer(
+		  std::addressof(clockShared),
+		  "consumerId",
+		  "producerId",
+		  std::addressof(listener),
+		  flatbuffers::GetRoot<FBS::Transport::ConsumeRequest>(builder.GetBufferPointer()));
+
+		const std::vector<uint8_t> scores{ 10 };
+
+		consumer.ProducerRtpStreamScores(std::addressof(scores));
+		consumer.ProducerNewRtpStream(std::addressof(rtpStream), Ssrc);
+		consumer.TransportConnected();
+
+		// A packet of every layer in turn, spread in time since a bitrate is
+		// measured over the period its samples span. The third payload byte of VP9
+		// carries the temporal layer in its three highest bits and the spatial one
+		// in bits 1 to 3.
+		alignas(4) uint8_t buffer[112]{ 0x80, payloadType, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04,
+		                                0x49, 0x96,        0x02, 0xD2, 0xAC, 0x01, 0x00, 0x01 };
+
+		for (uint16_t seq{ 1 }; seq <= 100; ++seq)
+		{
+			const uint8_t spatialLayer  = seq % 2;
+			const uint8_t temporalLayer = (seq / 2) % 2;
+
+			buffer[14] = (temporalLayer << 5) | (spatialLayer << 1);
+
+			const std::unique_ptr<RTC::RTP::Packet> packet{ RTC::RTP::Packet::Parse(
+				buffer, sizeof(buffer), sizeof(buffer)) };
+
+			packet->SetSequenceNumber(seq);
+			rtpStream.ReceivePacket(packet.get(), nowUs);
+
+			nowUs += 10 * 1000;
+		}
+
+		const auto bitrateOptions = consumer.GetBitrateOptions();
+
+		// Sending nothing, both temporal layers of the lowest spatial one and the
+		// highest temporal layer of the other one.
+		REQUIRE(bitrateOptions.options.size() == 4);
+
+		return bitrateOptions.reservedOptions;
+	};
+
+	SECTION("every temporal layer of the lowest spatial one is reserved if asked to")
+	{
+		REQUIRE(getReservedOptions(/*reserveBitrate*/ true) == 2);
+	}
+
+	SECTION("nothing is reserved by default")
+	{
+		REQUIRE(getReservedOptions(/*reserveBitrate*/ false) == 0);
+	}
+}

@@ -410,6 +410,18 @@ namespace RTC
 				ResetScore(10, /*notify*/ true);
 			}
 
+			// Report a layer that starts right away. A BWE managed SVC Consumer gets no
+			// layers until then, so waiting for the periodic check delays its video.
+			if (this->spatialLayersActivityCheckPeriodicTimer)
+			{
+				const auto spatialLayer = std::min<size_t>(packet->GetSpatialLayer(), GetSpatialLayers() - 1);
+
+				if (!this->spatialLayersActivity[spatialLayer])
+				{
+					CheckSpatialLayersActivity();
+				}
+			}
+
 			// Restart the inactivityCheckPeriodicTimer.
 			if (this->inactivityCheckPeriodicTimer)
 			{
@@ -1166,6 +1178,37 @@ namespace RTC
 			// Nothing to do.
 		}
 
+		void RtpStreamRecv::CheckSpatialLayersActivity()
+		{
+			MS_TRACE();
+
+			const int64_t nowMs = this->shared->GetTimeMs();
+
+			for (uint8_t spatialLayer{ 0 }; spatialLayer < GetSpatialLayers(); ++spatialLayer)
+			{
+				const bool isActive =
+				  this->transmissionCounter.GetSpatialLayerBitrate(nowMs, spatialLayer) > 0;
+
+				if (isActive == this->spatialLayersActivity[spatialLayer])
+				{
+					continue;
+				}
+
+				this->spatialLayersActivity[spatialLayer] = isActive;
+
+				MS_DEBUG_2TAGS(
+				  rtp,
+				  svc,
+				  "spatial layer activity changed [ssrc:%" PRIu32 ", spatialLayer:%" PRIu8 ", isActive:%s]",
+				  GetSsrc(),
+				  spatialLayer,
+				  isActive ? "true" : "false");
+
+				static_cast<RTP::RtpStreamRecv::Listener*>(this->listener)
+				  ->OnRtpStreamSpatialLayerActivityChanged(this, spatialLayer, isActive);
+			}
+		}
+
 		inline void RtpStreamRecv::OnTimer(TimerHandleInterface* timer)
 		{
 			MS_TRACE();
@@ -1184,31 +1227,7 @@ namespace RTC
 			}
 			else if (timer == this->spatialLayersActivityCheckPeriodicTimer.get())
 			{
-				const int64_t nowMs = this->shared->GetTimeMs();
-
-				for (uint8_t spatialLayer{ 0 }; spatialLayer < GetSpatialLayers(); ++spatialLayer)
-				{
-					const bool isActive =
-					  this->transmissionCounter.GetSpatialLayerBitrate(nowMs, spatialLayer) > 0;
-
-					if (isActive == this->spatialLayersActivity[spatialLayer])
-					{
-						continue;
-					}
-
-					this->spatialLayersActivity[spatialLayer] = isActive;
-
-					MS_DEBUG_2TAGS(
-					  rtp,
-					  svc,
-					  "spatial layer activity changed [ssrc:%" PRIu32 ", spatialLayer:%" PRIu8 ", isActive:%s]",
-					  GetSsrc(),
-					  spatialLayer,
-					  isActive ? "true" : "false");
-
-					static_cast<RTP::RtpStreamRecv::Listener*>(this->listener)
-					  ->OnRtpStreamSpatialLayerActivityChanged(this, spatialLayer, isActive);
-				}
+				CheckSpatialLayersActivity();
 			}
 		}
 

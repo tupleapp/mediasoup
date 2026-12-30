@@ -34,6 +34,13 @@ SCENARIO("BWE BitrateAllocator", "[bwe][bitrateallocator]")
 			// Running at nothing is one of the points, priced at zero.
 			bitrateOptions.options.push_back({ .bitrate = 0, .layers = {} });
 
+			if (this->silent)
+			{
+				bitrateOptions.currentOption = 0;
+
+				return bitrateOptions;
+			}
+
 			for (size_t idx{ 0 }; idx <= this->maxPoint; ++idx)
 			{
 				bitrateOptions.options.push_back(
@@ -42,14 +49,16 @@ SCENARIO("BWE BitrateAllocator", "[bwe][bitrateallocator]")
         });
 			}
 
-			bitrateOptions.currentOption = this->currentOption;
+			bitrateOptions.currentOption   = this->currentOption;
+			bitrateOptions.reservedOptions = this->reservedOptions;
 
 			return bitrateOptions;
 		}
 
 		void SetBitrateOption(const BitrateOption& option) override
 		{
-			this->bitrate = option.bitrate;
+			this->bitrate       = option.bitrate;
+			this->currentOption = option.layers.temporal + 1;
 
 			this->timesGivenAPoint++;
 		}
@@ -73,6 +82,18 @@ SCENARIO("BWE BitrateAllocator", "[bwe][bitrateallocator]")
 			this->maxPoint = maxPoint;
 		}
 
+		// How many of its points go before those of anybody else.
+		void SetReservedOptions(size_t reservedOptions)
+		{
+			this->reservedOptions = reservedOptions;
+		}
+
+		// Whether what it forwards is putting nothing out, so no point has a price.
+		void SetSilent(bool silent)
+		{
+			this->silent = silent;
+		}
+
 		// Where a previous round left it, as an index into the points it offers,
 		// zero being not sending anything.
 		void SetCurrentOption(size_t currentOption)
@@ -86,6 +107,8 @@ SCENARIO("BWE BitrateAllocator", "[bwe][bitrateallocator]")
 		const uint8_t weight;
 		const std::vector<int64_t> bitrates;
 		size_t maxPoint{ 0 };
+		size_t reservedOptions{ 0 };
+		bool silent{ false };
 
 		// What it is running at, and which of its points that is, with no value
 		// while it has never been given any.
@@ -397,5 +420,228 @@ SCENARIO("BWE BitrateAllocator", "[bwe][bitrateallocator]")
 		bitrateAllocator.Distribute(150, { std::addressof(candidate) });
 
 		REQUIRE(candidate.GetBitrate() == 100);
+	}
+
+	SECTION("reserved points go before anything the others are given")
+	{
+		// A screen share with three frame rates and two webcams.
+		const auto distribute = [](int64_t bitrate, size_t reservedOptions) -> std::vector<int64_t>
+		{
+			RTC::BWE::BitrateAllocator bitrateAllocator;
+
+			TestCandidate share("share", /*weight*/ 255, { 1000, 1750, 2900 });
+			TestCandidate webcamA("a", /*weight*/ 200, { 150, 600 });
+			TestCandidate webcamB("b", /*weight*/ 180, { 150, 600 });
+
+			share.SetMaxPoint(2);
+			share.SetReservedOptions(reservedOptions);
+			webcamA.SetMaxPoint(1);
+			webcamB.SetMaxPoint(1);
+
+			bitrateAllocator.Distribute(
+			  bitrate, { std::addressof(webcamA), std::addressof(webcamB), std::addressof(share) });
+
+			return { share.GetBitrate(), webcamA.GetBitrate(), webcamB.GetBitrate() };
+		};
+
+		// The webcams go down to nothing before the share loses any frame rate.
+		REQUIRE(distribute(4100, 3) == std::vector<int64_t>{ 2900, 600, 600 });
+		REQUIRE(distribute(4000, 3) == std::vector<int64_t>{ 2900, 600, 150 });
+		REQUIRE(distribute(3200, 3) == std::vector<int64_t>{ 2900, 150, 150 });
+		REQUIRE(distribute(3100, 3) == std::vector<int64_t>{ 2900, 150, 0 });
+		REQUIRE(distribute(2900, 3) == std::vector<int64_t>{ 2900, 0, 0 });
+		// And they get what is left once it does.
+		REQUIRE(distribute(2899, 3) == std::vector<int64_t>{ 1750, 600, 150 });
+		REQUIRE(distribute(1000, 3) == std::vector<int64_t>{ 1000, 0, 0 });
+		REQUIRE(distribute(999, 3) == std::vector<int64_t>{ 0, 600, 150 });
+		// With nothing reserved they climb their first point before the share climbs
+		// its second.
+		REQUIRE(distribute(1900, 0) == std::vector<int64_t>{ 1000, 600, 150 });
+	}
+
+	SECTION("a candidate with reserved points stops only once its lowest one has not fit for a while")
+	{
+		RTC::BWE::BitrateAllocator bitrateAllocator;
+
+		TestCandidate share("share", /*weight*/ 255, { 1000 });
+		TestCandidate webcam("webcam", /*weight*/ 200, { 150 });
+
+		share.SetReservedOptions(1);
+
+		const auto distribute = [&bitrateAllocator, &share, &webcam](int64_t bitrate, int64_t nowMs) -> void
+		{
+			bitrateAllocator.Distribute(
+			  bitrate, { std::addressof(share), std::addressof(webcam) }, { .nowMs = nowMs });
+		};
+
+		distribute(1150, 0);
+
+		REQUIRE(share.GetBitrate() == 1000);
+		REQUIRE(webcam.GetBitrate() == 150);
+
+		// The webcam makes room for it right away.
+		distribute(500, 1000);
+
+		REQUIRE(share.GetBitrate() == 1000);
+		REQUIRE(webcam.GetBitrate() == 0);
+
+		// Fitting again starts the count over.
+		distribute(1000, 4000);
+		distribute(500, 4500);
+		distribute(500, 8499);
+
+		REQUIRE(share.GetBitrate() == 1000);
+
+		// So does having nothing to send for a moment.
+		share.SetSilent(true);
+		distribute(500, 8499);
+		share.SetSilent(false);
+		distribute(500, 9000);
+		distribute(500, 12999);
+
+		REQUIRE(share.GetBitrate() == 1000);
+
+		distribute(500, 13000);
+
+		REQUIRE(share.GetBitrate() == 0);
+	}
+
+	SECTION("a candidate with reserved points that stopped waits longer every time it does not last")
+	{
+		RTC::BWE::BitrateAllocator bitrateAllocator;
+
+		TestCandidate share("share", /*weight*/ 255, { 1000 });
+
+		share.SetReservedOptions(1);
+
+		int64_t nowMs{ 0 };
+
+		// Tells how long it sends nothing for after the bitrate drops and is then
+		// steady at the given one.
+		const auto getStoppedMs = [&bitrateAllocator, &share, &nowMs](int64_t bitrate) -> int64_t
+		{
+			const auto distribute = [&bitrateAllocator, &share, &nowMs](int64_t bitrate) -> void
+			{
+				nowMs += 100;
+				bitrateAllocator.Distribute(bitrate, { std::addressof(share) }, { .nowMs = nowMs });
+			};
+
+			while (share.GetBitrate() > 0)
+			{
+				distribute(500);
+			}
+
+			const int64_t stoppedAtMs = nowMs;
+
+			while (share.GetBitrate() == 0)
+			{
+				distribute(bitrate);
+			}
+
+			return nowMs - stoppedAtMs;
+		};
+
+		bitrateAllocator.Distribute(1000, { std::addressof(share) }, { .nowMs = nowMs });
+
+		REQUIRE(getStoppedMs(1500) == 5000);
+		REQUIRE(getStoppedMs(1500) == 10000);
+		REQUIRE(getStoppedMs(1500) == 20000);
+		REQUIRE(getStoppedMs(1500) == 40000);
+		REQUIRE(getStoppedMs(1500) == 40000);
+
+		// It does not wait that long when there is plenty of bitrate, just for it to
+		// prove steady.
+		REQUIRE(getStoppedMs(2000) <= 5000);
+
+		// Once it lasts it is back to the shortest wait.
+		for (const int64_t endMs = nowMs + 20000; nowMs < endMs; nowMs += 100)
+		{
+			bitrateAllocator.Distribute(1500, { std::addressof(share) }, { .nowMs = nowMs });
+		}
+
+		REQUIRE(getStoppedMs(1500) == 5000);
+	}
+
+	SECTION("climbing back along with reserved points takes bitrate that has lasted")
+	{
+		// Tells what the share and the webcam run at when the bitrate jumps from what
+		// pays for the lowest point of each to what pays for everything, at the jump
+		// and some time later.
+		const auto distribute = [](size_t reservedOptions, int64_t rttMs) -> std::vector<int64_t>
+		{
+			RTC::BWE::BitrateAllocator bitrateAllocator;
+
+			TestCandidate share("share", /*weight*/ 255, { 1000, 2000 });
+			TestCandidate webcam("webcam", /*weight*/ 200, { 150, 600 });
+
+			share.SetMaxPoint(1);
+			share.SetReservedOptions(reservedOptions);
+			webcam.SetMaxPoint(1);
+
+			const std::vector<RTC::BWE::BitrateAllocator::Candidate*> candidates{ std::addressof(share),
+			                                                                      std::addressof(webcam) };
+
+			bitrateAllocator.Distribute(1150, candidates, { .nowMs = 0, .rttMs = 10 });
+			bitrateAllocator.Distribute(5000, candidates, { .nowMs = 1000, .rttMs = rttMs });
+
+			std::vector<int64_t> bitrates{ share.GetBitrate(), webcam.GetBitrate() };
+
+			bitrateAllocator.Distribute(5000, candidates, { .nowMs = 2500, .rttMs = rttMs });
+			bitrateAllocator.Distribute(5000, candidates, { .nowMs = 5000, .rttMs = rttMs });
+
+			bitrates.push_back(share.GetBitrate());
+			bitrates.push_back(webcam.GetBitrate());
+
+			return bitrates;
+		};
+
+		// The webcam only waits while packets are queued.
+		REQUIRE(distribute(2, /*rttMs*/ 50) == std::vector<int64_t>{ 1000, 600, 2000, 600 });
+		REQUIRE(distribute(2, /*rttMs*/ 51) == std::vector<int64_t>{ 1000, 150, 2000, 600 });
+		// And nobody waits when nothing is reserved.
+		REQUIRE(distribute(0, /*rttMs*/ 51) == std::vector<int64_t>{ 2000, 600, 2000, 600 });
+	}
+
+	SECTION("retransmissions are paid for when they come from a queue")
+	{
+		const auto distribute = [](size_t reservedOptions, int64_t rttMs) -> int64_t
+		{
+			RTC::BWE::BitrateAllocator bitrateAllocator;
+
+			TestCandidate share("share", /*weight*/ 255, { 1000, 2000 });
+
+			share.SetMaxPoint(1);
+			share.SetReservedOptions(reservedOptions);
+
+			bitrateAllocator.Distribute(2000, { std::addressof(share) }, { .nowMs = 0, .rttMs = 10 });
+			bitrateAllocator.Distribute(
+			  2000,
+			  { std::addressof(share) },
+			  { .nowMs = 100, .rttMs = rttMs, .retransmissionBitrate = 1000 });
+
+			return share.GetBitrate();
+		};
+
+		REQUIRE(distribute(2, /*rttMs*/ 50) == 2000);
+		REQUIRE(distribute(2, /*rttMs*/ 51) == 1000);
+		REQUIRE(distribute(0, /*rttMs*/ 51) == 2000);
+	}
+
+	SECTION("what it takes to send again counts the reserved points")
+	{
+		RTC::BWE::BitrateAllocator bitrateAllocator;
+
+		TestCandidate share("share", /*weight*/ 255, { 1000, 2000 });
+		TestCandidate webcam("webcam", /*weight*/ 200, { 500 });
+
+		share.SetMaxPoint(1);
+		share.SetReservedOptions(2);
+
+		// The webcam only gets what both points of the share leave, and pays the
+		// margin of climbing back: 2000 + 500 * 1.2.
+		REQUIRE(
+		  bitrateAllocator.Distribute(2100, { std::addressof(share), std::addressof(webcam) }) == 2600);
+		REQUIRE(share.GetBitrate() == 2000);
+		REQUIRE(webcam.GetBitrate() == 0);
 	}
 }

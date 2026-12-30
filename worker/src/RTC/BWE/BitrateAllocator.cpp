@@ -19,9 +19,24 @@ namespace RTC
 		/* Instance methods. */
 
 		int64_t BitrateAllocator::Distribute(
-		  int64_t availableBitrate, const std::vector<Candidate*>& candidates)
+		  int64_t availableBitrate, const std::vector<Candidate*>& candidates, const Downlink& downlink)
 		{
 			MS_TRACE();
+
+			// Forget the candidates that went away.
+			std::erase_if(
+			  this->mapReservedStates,
+			  [&candidates](const std::pair<std::string, ReservedState>& kv) -> bool
+			  {
+				  const auto& id = kv.first;
+
+				  return std::ranges::none_of(
+				    candidates,
+				    [&id](const Candidate* candidate) -> bool
+				    {
+					    return candidate->GetBitrateAllocationId() == id;
+				    });
+			  });
 
 			// Whoever wants bitrate, heaviest first and, within the same weight, by id,
 			// so that the outcome of a round does not depend on where each one happens
@@ -31,8 +46,11 @@ namespace RTC
 			entries.reserve(candidates.size());
 
 			int64_t totalWeight{ 0 };
+			// What the cheapest point of every candidate takes.
+			int64_t takenBitrate{ 0 };
 			// What the candidates that have nothing to choose take.
 			int64_t fixedBitrate{ 0 };
+			bool isAnyReserved{ false };
 
 			for (auto* candidate : candidates)
 			{
@@ -44,7 +62,7 @@ namespace RTC
 				// send and so is not up for discussion. For one that can move that is
 				// the point of sending nothing, priced at zero, while one that cannot
 				// takes what it is putting out off the top.
-				availableBitrate -= bitrateOptions.options.front().bitrate;
+				takenBitrate += bitrateOptions.options.front().bitrate;
 
 				// A candidate with a single point has nothing to bid for, so it does
 				// not take part in the round beyond the price just subtracted. That is
@@ -56,6 +74,17 @@ namespace RTC
 				{
 					fixedBitrate += bitrateOptions.options.front().bitrate;
 
+					// It has nothing to pay for right now, as happens with a still screen,
+					// so it cannot be said that its lowest point does not fit.
+					const auto it = this->mapReservedStates.find(candidate->GetBitrateAllocationId());
+
+					if (it != this->mapReservedStates.end())
+					{
+						auto& state = it->second;
+
+						state.unaffordableSinceMs.reset();
+					}
+
 					continue;
 				}
 
@@ -63,17 +92,50 @@ namespace RTC
 
 				if (weight > 0)
 				{
+					const size_t reservedOptions =
+					  std::min(bitrateOptions.reservedOptions, bitrateOptions.options.size() - 1);
+
 					entries.push_back(
-					  Entry{ .candidate     = candidate,
-						       .options       = std::move(bitrateOptions.options),
-						       .currentOption = bitrateOptions.currentOption });
+					  Entry{ .candidate       = candidate,
+						       .options         = std::move(bitrateOptions.options),
+						       .currentOption   = bitrateOptions.currentOption,
+						       .reservedOptions = reservedOptions });
 
 					totalWeight += weight;
+					isAnyReserved = isAnyReserved || reservedOptions > 0;
+				}
+			}
+
+			const bool isQueued =
+			  downlink.rttMs.has_value() &&
+			  downlink.rttMs.value() >
+			    this->recentMinRttMs.Update(downlink.rttMs.value(), downlink.nowMs) + QueuedRttMs;
+
+			// Retransmissions take up the downlink too. Without a queue the losses are
+			// not due to what is being sent, so sending less would not avoid them.
+			if (isAnyReserved && isQueued)
+			{
+				availableBitrate = std::max<int64_t>(0, availableBitrate - downlink.retransmissionBitrate);
+			}
+
+			const int64_t steadyBitrate = this->recentMinBitrate.Update(availableBitrate, downlink.nowMs);
+
+			if (isAnyReserved)
+			{
+				for (auto& entry : entries)
+				{
+					// Holding the others back makes less get delivered, which under loss
+					// lowers the available bitrate even more, so it is only done when
+					// there is a queue to drain.
+					if (entry.reservedOptions > 0 || isQueued)
+					{
+						entry.unsteadyBitrate = availableBitrate - steadyBitrate;
+					}
 				}
 			}
 
 			// What cannot be moved may already be more than the downlink bears.
-			availableBitrate = std::max<int64_t>(0, availableBitrate);
+			availableBitrate = std::max<int64_t>(0, availableBitrate - takenBitrate);
 
 			if (entries.empty())
 			{
@@ -96,19 +158,20 @@ namespace RTC
 
 			RotateWeightGroups(entries);
 
+			availableBitrate = ClimbReserved(entries, availableBitrate, steadyBitrate, downlink.nowMs);
+
 			// First round: one point each, in order, so that every candidate climbs
 			// its first before anybody climbs a second. This is the floor every
 			// candidate is entitled to, and giving more than one point here would
-			// hand whoever goes first everything there is.
+			// hand whoever goes first everything there is. Those with reserved points
+			// already had their turn.
 			for (auto& entry : entries)
 			{
-				const int64_t climbBitrate = GetClimbBitrate(entry);
-
-				if (climbBitrate <= availableBitrate)
+				if (entry.reservedOptions == 0 && CanClimb(entry, availableBitrate))
 				{
-					entry.option++;
+					availableBitrate -= GetClimbBitrate(entry);
 
-					availableBitrate -= climbBitrate;
+					entry.option++;
 				}
 			}
 
@@ -130,7 +193,7 @@ namespace RTC
 					const int64_t share =
 					  (bitrateBeforeRound * entry.candidate->GetBitrateWeight()) / totalWeight;
 
-					availableBitrate -= ClimbWith(entry, share);
+					availableBitrate -= ClimbWith(entry, share, availableBitrate);
 				}
 
 				if (availableBitrate == bitrateBeforeRound)
@@ -142,7 +205,7 @@ namespace RTC
 					// someone could have taken it.
 					for (auto& entry : entries)
 					{
-						availableBitrate -= ClimbWith(entry, availableBitrate);
+						availableBitrate -= ClimbWith(entry, availableBitrate, availableBitrate);
 					}
 
 					// Not even that moved anything, so no further round will.
@@ -182,7 +245,9 @@ namespace RTC
 
 				if (entry.option > 0)
 				{
-					resumeBitrate += firstBitrate;
+					// The dropped ones only get what the reserved points leave.
+					resumeBitrate += entry.reservedOptions > 0 ? entry.options.at(entry.reservedOptions).bitrate
+					                                           : firstBitrate;
 				}
 				else
 				{
@@ -195,7 +260,111 @@ namespace RTC
 			return isAnyDropped ? resumeBitrate : 0;
 		}
 
-		int64_t BitrateAllocator::ClimbWith(Entry& entry, int64_t bitrate)
+		int64_t BitrateAllocator::ClimbReserved(
+		  std::vector<Entry>& entries, int64_t availableBitrate, int64_t steadyBitrate, int64_t nowMs)
+		{
+			MS_TRACE();
+
+			for (auto& entry : entries)
+			{
+				if (entry.reservedOptions == 0)
+				{
+					continue;
+				}
+
+				if (UpdateReservedState(entry, availableBitrate, steadyBitrate, nowMs))
+				{
+					availableBitrate = std::max<int64_t>(0, availableBitrate - GetClimbBitrate(entry));
+
+					entry.option++;
+
+					continue;
+				}
+
+				while (entry.option < entry.reservedOptions && CanClimb(entry, availableBitrate))
+				{
+					availableBitrate -= GetClimbBitrate(entry);
+
+					entry.option++;
+				}
+			}
+
+			return availableBitrate;
+		}
+
+		bool BitrateAllocator::UpdateReservedState(
+		  Entry& entry, int64_t availableBitrate, int64_t steadyBitrate, int64_t nowMs)
+		{
+			MS_TRACE();
+
+			auto& state          = this->mapReservedStates[entry.candidate->GetBitrateAllocationId()];
+			const bool isSending = entry.currentOption.value_or(0) > 0;
+			const bool isStopped = entry.currentOption.has_value() && !isSending;
+
+			// Plenty of bitrate means that the downlink has recovered, so there is no
+			// need to wait.
+			const bool isPlenty =
+			  std::min(availableBitrate, steadyBitrate) >= 2 * entry.options.at(1).bitrate;
+
+			if (isStopped && nowMs < state.resumeNotBeforeMs && !isPlenty)
+			{
+				entry.isHeldBack = true;
+
+				return false;
+			}
+
+			if (CanClimb(entry, availableBitrate))
+			{
+				state.unaffordableSinceMs.reset();
+
+				if (isStopped)
+				{
+					state.resumedAtMs = nowMs;
+				}
+
+				return false;
+			}
+
+			if (!isSending)
+			{
+				return false;
+			}
+
+			if (!state.unaffordableSinceMs.has_value())
+			{
+				state.unaffordableSinceMs = nowMs;
+			}
+
+			if (nowMs - state.unaffordableSinceMs.value() < ReservedStopDelayMs)
+			{
+				return true;
+			}
+
+			const bool isShortLived =
+			  state.resumedAtMs.has_value() && nowMs - state.resumedAtMs.value() < ShortLivedResumeMs;
+
+			state.unaffordableSinceMs.reset();
+			state.resumeDelayMs =
+			  isShortLived ? std::min(state.resumeDelayMs * 2, MaxResumeDelayMs) : MinResumeDelayMs;
+			state.resumeNotBeforeMs = nowMs + state.resumeDelayMs;
+
+			return false;
+		}
+
+		bool BitrateAllocator::CanClimb(const Entry& entry, int64_t availableBitrate)
+		{
+			MS_TRACE();
+
+			if (entry.isHeldBack)
+			{
+				return false;
+			}
+
+			return GetClimbBitrate(entry) <=
+			       availableBitrate - (IsClimbingBack(entry) ? entry.unsteadyBitrate : 0);
+		}
+
+		int64_t BitrateAllocator::ClimbWith(Entry& entry, int64_t bitrate, int64_t availableBitrate)
 		{
 			MS_TRACE();
 
@@ -207,7 +376,7 @@ namespace RTC
 			{
 				const int64_t climbBitrate = GetClimbBitrate(entry);
 
-				if (climbBitrate > bitrate - takenBitrate)
+				if (climbBitrate > bitrate - takenBitrate || !CanClimb(entry, availableBitrate - takenBitrate))
 				{
 					break;
 				}
@@ -229,16 +398,42 @@ namespace RTC
 			const int64_t heldBitrate = entry.options.at(entry.option).bitrate;
 			const int64_t nextBitrate = entry.options.at(entry.option + 1).bitrate;
 
-			// A candidate that has never been given a point is not climbing back to
-			// anything, so it pays the price and no more.
-			const bool isClimbingBack =
-			  entry.currentOption.has_value() && entry.option + 1 > entry.currentOption.value();
-
 			const int64_t requiredBitrate =
-			  isClimbingBack ? BitrateUtils::ApplyBitrateFactor(nextBitrate, HysteresisFactor)
-				               : nextBitrate;
+			  IsClimbingBack(entry) ? BitrateUtils::ApplyBitrateFactor(nextBitrate, HysteresisFactor)
+				                      : nextBitrate;
 
 			return requiredBitrate - heldBitrate;
+		}
+
+		bool BitrateAllocator::IsClimbingBack(const Entry& entry)
+		{
+			MS_TRACE();
+
+			// A candidate that has never been given a point is not climbing back to
+			// anything, so it pays the price and no more.
+			return entry.currentOption.has_value() && entry.option + 1 > entry.currentOption.value();
+		}
+
+		int64_t BitrateAllocator::RecentMin::Update(int64_t value, int64_t nowMs)
+		{
+			MS_TRACE();
+
+			if (!this->periodStartMs.has_value())
+			{
+				this->periodStartMs = nowMs;
+				this->min           = value;
+				this->previousMin   = value;
+			}
+			else if (nowMs - this->periodStartMs.value() >= this->periodMs)
+			{
+				this->periodStartMs = nowMs;
+				this->previousMin   = this->min;
+				this->min           = value;
+			}
+
+			this->min = std::min(this->min, value);
+
+			return std::min(this->min, this->previousMin);
 		}
 
 		void BitrateAllocator::RotateWeightGroups(std::vector<Entry>& entries) const
