@@ -434,12 +434,17 @@ SCENARIO("RtpStreamRecv", "[rtp][rtpstream][rtpstreamrecv]")
 			nowUs += 10 * 1000;
 		}
 
-		nowUs = timer->GetExpiresAtMs() * 1000;
-
-		REQUIRE(timer->EvaluateHasExpired());
+		// Reported without waiting for the periodic check, which has not run yet.
+		REQUIRE(nowUs < timer->GetExpiresAtMs() * 1000);
 		REQUIRE(
 		  listener.changes == std::vector<std::pair<uint8_t, bool>>{
 		                        { 0, true }
     });
+
+		// And just once.
+		nowUs = timer->GetExpiresAtMs() * 1000;
+
+		REQUIRE(timer->EvaluateHasExpired());
+		REQUIRE(listener.changes.size() == 1);
 	}
 }

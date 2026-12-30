@@ -304,6 +304,8 @@ namespace RTC
 
 			void UpdateScore();
 
+			void CheckSpatialLayersActivity();
+
 			void CalculateTimingInfo(RTP::Packet* packet, int64_t receivedAtUs);
 
 			int64_t RtpTimestampToMsTimestamp(uint32_t rtpTimestamp);
