@@ -67,6 +67,7 @@ table ConsumeRequest {
     paused: bool = false;
     preferred_layers: FBS.Consumer.ConsumerLayers;
     ignore_dtx: bool = false;
+    reserve_bitrate: bool = false;
 }
 
 table ConsumeResponse {

@@ -74,6 +74,7 @@ namespace RTC
 	    shared(shared),
 	    listener(listener),
 	    kind(RTC::Media::Kind(data->kind())),
+	    reserveBitrate(data->reserveBitrate()),
 	    pipe(data->type() == FBS::RtpParameters::Type::PIPE),
 	    paused(data->paused())
 	{
@@ -1131,7 +1132,20 @@ namespace RTC
 
 		const int64_t nowMs = this->shared->GetTimeMs();
 
-		return this->producerStreamManager->GetBitrateOptions(nowMs);
+		auto bitrateOptions = this->producerStreamManager->GetBitrateOptions(nowMs);
+
+		if (this->reserveBitrate)
+		{
+			// Every frame rate of the lowest spatial layer.
+			bitrateOptions.reservedOptions = std::ranges::count_if(
+			  bitrateOptions.options,
+			  [](const RTC::BWE::BitrateAllocator::Candidate::BitrateOption& option) -> bool
+			  {
+				  return option.layers.spatial == 0;
+			  });
+		}
+
+		return bitrateOptions;
 	}
 
 	void Consumer::SetBitrateOption(const RTC::BWE::BitrateAllocator::Candidate::BitrateOption& option)

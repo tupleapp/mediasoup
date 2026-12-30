@@ -317,6 +317,9 @@ namespace RTC
 		// bitrate and its manager applies the layers it works out.
 		bool bweManaged{ false };
 		uint8_t priority{ 1 };
+		// Whether the lowest spatial layer goes before anything that other Consumers
+		// may choose to send.
+		const bool reserveBitrate;
 		TraceEventTypes traceEventTypes;
 		const bool pipe;
 		// Others.

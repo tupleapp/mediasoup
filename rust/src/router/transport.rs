@@ -660,6 +660,7 @@ pub(super) trait TransportImpl: TransportGeneric {
             preferred_layers,
             enable_rtx,
             ignore_dtx,
+            reserve_bitrate,
             pipe,
             app_data,
         } = consumer_options;
@@ -734,6 +735,7 @@ pub(super) trait TransportImpl: TransportGeneric {
                     paused,
                     preferred_layers,
                     ignore_dtx,
+                    reserve_bitrate,
                 },
             )
             .await

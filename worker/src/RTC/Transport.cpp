@@ -2489,7 +2489,14 @@ namespace RTC
 
 		MS_DEBUG_DEV("distributing available bitrate [availableBitrate:%" PRIi64 "]", availableBitrate);
 
-		const int64_t resumeBitrate = this->bitrateAllocator.Distribute(availableBitrate, candidates);
+		const int64_t nowMs = this->shared->GetTimeMs();
+
+		const int64_t resumeBitrate = this->bitrateAllocator.Distribute(
+		  availableBitrate,
+		  candidates,
+		  { .nowMs                 = nowMs,
+			  .rttMs                 = this->rttCalculator.GetLastRttMs(),
+			  .retransmissionBitrate = this->sendRtxTransmission.GetBitrate(nowMs).value_or(0) });
 
 		this->senderTransportCongestionController->SetResumeBitrate(resumeBitrate);
 	}
