@@ -684,4 +684,112 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 		// that nothing is going to use, so the burst is held to what is wanted.
 		REQUIRE(totalBytes(bounded) < totalBytes(unbounded));
 	}
+
+	SECTION("a stream dropped by heavy loss is sent again shortly after the loss is gone")
+	{
+		// Each packet is `PayloadSize` bytes long, so this is some 160 kbps of what
+		// is always sent and 265 kbps of what is dropped when it doesn't fit.
+		constexpr int64_t FixedIntervalMs{ 50 };
+		constexpr int64_t DroppableIntervalMs{ 30 };
+		constexpr int64_t FixedBitrate{ PayloadSize * 8 * 1000 / FixedIntervalMs };
+		constexpr int64_t DroppableBitrate{ PayloadSize * 8 * 1000 / DroppableIntervalMs };
+		constexpr int64_t ResumeBitrate{ FixedBitrate + (DroppableBitrate * 12 / 10) };
+		constexpr int64_t FeedbackIntervalMs{ 100 };
+
+		auto* processTimer = shared.GetTimer(ProcessTimerLabel);
+		auto* probeTimer   = shared.GetTimer("probing-scheduler-next-probe");
+
+		REQUIRE(processTimer);
+		REQUIRE(probeTimer);
+
+		senderTransportCongestionController.SetDesiredBitrate(FixedBitrate + DroppableBitrate);
+		senderTransportCongestionController.SetEnableProbing(true);
+		senderTransportCongestionController.SetNetworkAvailable(true);
+
+		bool isDroppableSent{ true };
+		uint16_t feedbackBase{ 0 };
+		std::vector<std::pair<uint16_t, int64_t>> receivedPackets;
+
+		// Runs for the given time losing that many packets out of ten, and answers
+		// for how long the droppable stream had been sent by the end.
+		const auto runFor = [&](int64_t durationMs, int64_t numLostOutOfTen) -> int64_t
+		{
+			int64_t sentForMs{ 0 };
+
+			const auto deliver = [&](int64_t sequenceNumber, size_t size) -> void
+			{
+				senderTransportCongestionController.OnRtpPacketSent(sequenceNumber, size, nowUs);
+
+				// Spread out, since what is lost at random is not lost in a row.
+				if ((sequenceNumber * 7) % 10 >= numLostOutOfTen)
+				{
+					receivedPackets.emplace_back(
+					  static_cast<uint16_t>(sequenceNumber), RemoteTimeUs + (nowUs - InitialTimeUs));
+				}
+			};
+
+			for (int64_t elapsedMs{ 0 }; elapsedMs < durationMs; ++elapsedMs)
+			{
+				nowUs += 1000;
+
+				for (const auto intervalMs : { FixedIntervalMs, DroppableIntervalMs })
+				{
+					if (elapsedMs % intervalMs != 0 || (intervalMs == DroppableIntervalMs && !isDroppableSent))
+					{
+						continue;
+					}
+
+					const auto packet = buildPacket();
+					const auto sequenceNumber =
+					  senderTransportCongestionController.OnRtpPacketToBeSent(packet.get(), {});
+
+					REQUIRE(sequenceNumber.has_value());
+
+					// NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+					deliver(sequenceNumber.value(), packet->GetLength());
+				}
+
+				processTimer->EvaluateHasExpired();
+
+				if (probeTimer->IsActive())
+				{
+					probeTimer->EvaluateHasExpired();
+				}
+
+				for (size_t idx{ 0 }; idx < listener.sentSequenceNumbers.size(); ++idx)
+				{
+					deliver(listener.sentSequenceNumbers.at(idx), listener.sentLengths.at(idx));
+				}
+
+				listener.sentSequenceNumbers.clear();
+				listener.sentLengths.clear();
+
+				if (elapsedMs % FeedbackIntervalMs == 0 && !receivedPackets.empty())
+				{
+					const auto feedback =
+					  createFeedback(feedbackBase, receivedPackets.front().second, receivedPackets);
+
+					feedbackBase = static_cast<uint16_t>(receivedPackets.back().first + 1);
+
+					receivedPackets.clear();
+
+					senderTransportCongestionController.ReceiveTransportWideCcFeedback(feedback.get(), nowUs);
+				}
+
+				const int64_t availableBitrate = senderTransportCongestionController.GetAvailableBitrate();
+
+				isDroppableSent =
+				  availableBitrate >= (isDroppableSent ? FixedBitrate + DroppableBitrate : ResumeBitrate);
+				sentForMs = isDroppableSent ? sentForMs + 1 : 0;
+
+				senderTransportCongestionController.SetResumeBitrate(isDroppableSent ? 0 : ResumeBitrate);
+			}
+
+			return sentForMs;
+		};
+
+		REQUIRE(runFor(/*durationMs*/ 20000, /*numLostOutOfTen*/ 0) > 10000);
+		REQUIRE(runFor(/*durationMs*/ 60000, /*numLostOutOfTen*/ 3) == 0);
+		REQUIRE(runFor(/*durationMs*/ 15000, /*numLostOutOfTen*/ 0) > 10000);
+	}
 }

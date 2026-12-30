@@ -242,6 +242,13 @@ namespace RTC
 			void SetDesiredBitrate(int64_t desiredBitrate);
 
 			/**
+			 * Feed the bitrate that would let the streams dropped to nothing be sent
+			 * again (bps), or zero when there is none, which is what tells whether to
+			 * probe for it.
+			 */
+			void SetResumeBitrate(int64_t resumeBitrate);
+
+			/**
 			 * Size of the overhead that every packet carries below RTP (bytes), which
 			 * the link bears along with the packets themselves.
 			 */

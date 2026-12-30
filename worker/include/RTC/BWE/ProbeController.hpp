@@ -273,6 +273,38 @@ namespace RTC
 				this->repeatedInitialProbingEnabled = enable;
 			}
 
+			/**
+			 * Bitrate that would let the streams dropped to nothing be sent again, or
+			 * zero while there is none.
+			 *
+			 * @remarks
+			 * - While there is any, a burst goes out every now and then to find out
+			 *   whether the link carries that much by now, even while the sender is
+			 *   filling the estimate or loss holds it back. What is still being sent
+			 *   may be too little for the estimate to ever grow that far by itself.
+			 */
+			void SetResumeBitrate(int64_t resumeBitrate)
+			{
+				this->resumeBitrate = resumeBitrate;
+			}
+
+			/**
+			 * Whether there is little enough loss for those bursts to be worth it.
+			 */
+			void SetLossLowEnoughToProbe(bool lossLowEnoughToProbe)
+			{
+				this->lossLowEnoughToProbe = lossLowEnoughToProbe;
+			}
+
+			/**
+			 * Whether what limits the estimate was observed lately. It stays as it was
+			 * while nothing is being sent, so it can't hold those bursts back then.
+			 */
+			void SetHasRecentObservation(bool hasRecentObservation)
+			{
+				this->hasRecentObservation = hasRecentObservation;
+			}
+
 			void SetAlrStartTimeUs(std::optional<int64_t> alrStartTimeUs)
 			{
 				this->alrStartTimeUs = alrStartTimeUs;
@@ -335,6 +367,20 @@ namespace RTC
 
 			bool IsTimeForAlrProbe(int64_t nowUs) const;
 
+			/**
+			 * Whether a stream was dropped to nothing and there is little enough loss
+			 * to look for the room it needs.
+			 */
+			bool IsResumeProbingWanted() const;
+
+			bool IsTimeForResumeProbe(int64_t nowUs) const;
+
+			/**
+			 * Go back to the shortest interval between the bursts that look for the
+			 * room the dropped streams need, once they haven't been wanted for a while.
+			 */
+			void MayResetResumeProbingInterval(int64_t nowUs);
+
 			bool IsTimeForNetworkStateProbe(int64_t nowUs) const;
 
 			bool IsTimeForNextRepeatedInitialProbe(int64_t nowUs) const;
@@ -370,6 +416,16 @@ namespace RTC
 			int64_t bitrateBeforeLastLargeDrop{ 0 };
 			// Total of what the application wants to send.
 			int64_t maxTotalAllocatedBitrate{ 0 };
+			// What it would take to send the streams dropped to nothing again, or zero
+			// while there is none.
+			int64_t resumeBitrate{ 0 };
+			bool lossLowEnoughToProbe{ true };
+			bool hasRecentObservation{ true };
+			// How long to wait for the next burst looking for that, or no value to wait
+			// the shortest one.
+			std::optional<int64_t> resumeProbingIntervalUs;
+			// Instant since which those bursts have not been wanted.
+			std::optional<int64_t> resumeProbingUnwantedSinceUs;
 			// Id given to the next burst, which never repeats.
 			int64_t nextProbeClusterId{ 1 };
 		};

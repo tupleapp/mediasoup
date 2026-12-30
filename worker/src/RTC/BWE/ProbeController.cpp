@@ -35,6 +35,18 @@ namespace RTC
 		// How far below what a burst aims for its result may land and still be worth
 		// acting upon.
 		static constexpr double ProbeUncertainty{ 0.05 };
+		// Factor applied to what it takes to send the dropped streams again, which is
+		// what the burst looking for it aims for, since a burst tends to be received
+		// slightly below that.
+		static constexpr double ResumeProbeScale{ 1.2 };
+		// Shortest and longest time between two of those bursts. It doubles with each
+		// one, since on a link that really is that narrow every stream brought back is
+		// dropped again.
+		static constexpr int64_t MinResumeProbingIntervalUs{ 2 * 1000 * 1000 };
+		static constexpr int64_t MaxResumeProbingIntervalUs{ 8 * 1000 * 1000 };
+		// How long those bursts have to go unwanted for the time between them to be the
+		// shortest one again.
+		static constexpr int64_t ResumeProbingResetTimeUs{ 5 * 1000 * 1000 };
 
 		/* Instance methods. */
 
@@ -312,6 +324,8 @@ namespace RTC
 			this->lastBweDropProbingAtUs     = nowUs;
 			this->lastLargeDropAtUs          = nowUs;
 			this->bitrateBeforeLastLargeDrop = 0;
+			this->resumeProbingIntervalUs.reset();
+			this->resumeProbingUnwantedSinceUs.reset();
 		}
 
 		std::vector<Types::ProbeClusterConfig> ProbeController::Process(int64_t nowUs)
@@ -334,6 +348,8 @@ namespace RTC
 				return {};
 			}
 
+			MayResetResumeProbingInterval(nowUs);
+
 			if (IsTimeForNextRepeatedInitialProbe(nowUs))
 			{
 				return InitiateProbing(
@@ -341,6 +357,21 @@ namespace RTC
 				  { BitrateUtils::ApplyBitrateFactor(
 				    this->estimatedBitrate, this->options.firstExponentialProbeScale) },
 				  /*probeFurther*/ true);
+			}
+
+			// NOTE: Not bounded by the estimate nor refused while loss brings it down,
+			// as every other burst is, since that estimate is what may be stuck too low.
+			if (IsTimeForResumeProbe(nowUs))
+			{
+				this->lastProbingInitiatedAtUs = nowUs;
+				this->resumeProbingIntervalUs  = std::min(
+				  this->resumeProbingIntervalUs.value_or(MinResumeProbingIntervalUs) * 2,
+				  MaxResumeProbingIntervalUs);
+
+				const int64_t bitrate = std::min(
+				  BitrateUtils::ApplyBitrateFactor(this->resumeBitrate, ResumeProbeScale), this->maxBitrate);
+
+				return { CreateProbeClusterConfig(nowUs, bitrate) };
 			}
 
 			if (IsTimeForAlrProbe(nowUs) || IsTimeForNetworkStateProbe(nowUs))
@@ -547,6 +578,71 @@ namespace RTC
 			  this->lastProbingInitiatedAtUs.value_or(this->alrStartTimeUs.value()));
 
 			return nowUs >= sinceUs + this->options.alrProbingIntervalUs;
+		}
+
+		bool ProbeController::IsResumeProbingWanted() const
+		{
+			MS_TRACE();
+
+			return this->resumeBitrate > 0 && this->estimatedBitrate < this->maxBitrate &&
+			       this->lossLowEnoughToProbe;
+		}
+
+		bool ProbeController::IsTimeForResumeProbe(int64_t nowUs) const
+		{
+			MS_TRACE();
+
+			if (!IsResumeProbingWanted())
+			{
+				return false;
+			}
+
+			switch (this->bandwidthLimitedCause)
+			{
+				case BandwidthLimitedCause::RTT_BASED_BACK_OFF_HIGH_RTT:
+				case BandwidthLimitedCause::DELAY_BASED_LIMITED_DELAY_INCREASED:
+				{
+					// The queues are filling up right now, so there is no room to look for.
+					if (this->hasRecentObservation)
+					{
+						return false;
+					}
+
+					break;
+				}
+
+				// NOTE: After several drops the estimate may be held for up to a minute,
+				// which says nothing about the link once the loss is gone.
+				case BandwidthLimitedCause::LOSS_LIMITED_BWE:
+				case BandwidthLimitedCause::LOSS_LIMITED_BWE_INCREASING:
+				case BandwidthLimitedCause::DELAY_BASED_LIMITED:
+				{
+					break;
+				}
+			}
+
+			// NOTE: Never having probed means that the wait is already over.
+			return !this->lastProbingInitiatedAtUs.has_value() ||
+			       nowUs >= this->lastProbingInitiatedAtUs.value() +
+			                  this->resumeProbingIntervalUs.value_or(MinResumeProbingIntervalUs);
+		}
+
+		void ProbeController::MayResetResumeProbingInterval(int64_t nowUs)
+		{
+			MS_TRACE();
+
+			if (IsResumeProbingWanted())
+			{
+				this->resumeProbingUnwantedSinceUs.reset();
+			}
+			else if (!this->resumeProbingUnwantedSinceUs.has_value())
+			{
+				this->resumeProbingUnwantedSinceUs = nowUs;
+			}
+			else if (nowUs - this->resumeProbingUnwantedSinceUs.value() >= ResumeProbingResetTimeUs)
+			{
+				this->resumeProbingIntervalUs.reset();
+			}
 		}
 
 		bool ProbeController::IsTimeForNetworkStateProbe(int64_t nowUs) const

@@ -1,6 +1,7 @@
 #include "common.hpp"
 #include "RTC/BWE/ProbeController.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <vector>
 
 SCENARIO("BWE ProbeController", "[bwe][probecontroller]")
 {
@@ -1681,5 +1682,126 @@ SCENARIO("BWE ProbeController", "[bwe][probecontroller]")
 		probes = probeController.Process(nowUs);
 
 		REQUIRE(probes.empty());
+	}
+
+	SECTION("a dropped stream is probed for less and less often while loss limits the estimate")
+	{
+		constexpr int64_t ResumeBitrate{ 1000 };
+
+		RTC::BWE::ProbeController probeController;
+
+		REQUIRE(probeController.OnNetworkAvailability(/*networkAvailable*/ true, nowUs).empty());
+
+		auto probes = probeController.SetBitrates(MinBitrate, StartBitrate, MaxBitrate, nowUs);
+
+		// Runs for the given time and answers how long after its start each burst
+		// went out.
+		const auto runFor = [&probeController, &probes, &nowUs](int64_t durationMs) -> std::vector<int64_t>
+		{
+			const int64_t startUs = nowUs;
+			std::vector<int64_t> burstsAtMs;
+
+			while (nowUs < startUs + (durationMs * 1000))
+			{
+				nowUs += 100 * 1000;
+
+				const auto newProbes = probeController.Process(nowUs);
+
+				if (!newProbes.empty())
+				{
+					probes = newProbes;
+
+					burstsAtMs.push_back((nowUs - startUs) / 1000);
+				}
+			}
+
+			return burstsAtMs;
+		};
+
+		// Filling the link and with loss bringing the estimate down, which is when
+		// nothing else is probed.
+		probes = probeController.SetEstimatedBitrate(
+		  StartBitrate, RTC::BWE::ProbeController::BandwidthLimitedCause::LOSS_LIMITED_BWE, nowUs);
+
+		REQUIRE(runFor(10000).empty());
+
+		probeController.SetResumeBitrate(ResumeBitrate);
+
+		REQUIRE(runFor(46000) == std::vector<int64_t>{ 100, 4100, 12100, 20100, 28100, 36100, 44100 });
+		REQUIRE(probes.size() == 1);
+		// Way above the estimate, since what it looks for is what doesn't fit in it.
+		REQUIRE(probes[0].targetBitrate == ResumeBitrate * 1.2);
+
+		// A stream that was sent for a moment doesn't make the bursts more frequent.
+		probeController.SetResumeBitrate(0);
+
+		REQUIRE(runFor(4000).empty());
+
+		probeController.SetResumeBitrate(ResumeBitrate);
+
+		REQUIRE(runFor(10000) == std::vector<int64_t>{ 2100 });
+
+		// But having been sent for long enough does.
+		probeController.SetResumeBitrate(0);
+
+		REQUIRE(runFor(6000).empty());
+
+		probeController.SetResumeBitrate(ResumeBitrate);
+
+		REQUIRE(runFor(10000) == std::vector<int64_t>{ 100, 4100 });
+	}
+
+	SECTION("but not while there is a reason for it to stay dropped")
+	{
+		constexpr int64_t ResumeBitrate{ 1000 };
+
+		RTC::BWE::ProbeController probeController;
+
+		REQUIRE(probeController.OnNetworkAvailability(/*networkAvailable*/ true, nowUs).empty());
+
+		auto probes = probeController.SetBitrates(MinBitrate, StartBitrate, MaxBitrate, nowUs);
+
+		probeController.SetResumeBitrate(ResumeBitrate);
+
+		for (const auto cause :
+		     { RTC::BWE::ProbeController::BandwidthLimitedCause::DELAY_BASED_LIMITED_DELAY_INCREASED,
+		       RTC::BWE::ProbeController::BandwidthLimitedCause::RTT_BASED_BACK_OFF_HIGH_RTT })
+		{
+			nowUs += ExponentialProbingTimeoutUs;
+
+			probes = probeController.SetEstimatedBitrate(StartBitrate, cause, nowUs);
+
+			REQUIRE(probeController.Process(nowUs).empty());
+
+			// Which is no reason anymore if nothing has been observed since.
+			probeController.SetHasRecentObservation(false);
+
+			REQUIRE(probeController.Process(nowUs).size() == 1);
+
+			probeController.SetHasRecentObservation(true);
+
+			// Longer than any wait between two of those bursts.
+			nowUs += 2 * ExponentialProbingTimeoutUs;
+		}
+
+		probes = probeController.SetEstimatedBitrate(
+		  StartBitrate,
+		  RTC::BWE::ProbeController::BandwidthLimitedCause::LOSS_LIMITED_BWE_INCREASING,
+		  nowUs);
+
+		probeController.SetLossLowEnoughToProbe(false);
+
+		REQUIRE(probeController.Process(nowUs).empty());
+
+		probeController.SetLossLowEnoughToProbe(true);
+
+		REQUIRE(probeController.Process(nowUs).size() == 1);
+
+		// Nor when the application allows no more than what is already estimated.
+		nowUs += ExponentialProbingTimeoutUs;
+
+		probes = probeController.SetBitrates(MinBitrate, /*startBitrate*/ 0, StartBitrate, nowUs);
+
+		REQUIRE(probeController.Process(nowUs).empty());
 	}
 }

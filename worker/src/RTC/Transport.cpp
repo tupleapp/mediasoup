@@ -2489,7 +2489,9 @@ namespace RTC
 
 		MS_DEBUG_DEV("distributing available bitrate [availableBitrate:%" PRIi64 "]", availableBitrate);
 
-		this->bitrateAllocator.Distribute(availableBitrate, candidates);
+		const int64_t resumeBitrate = this->bitrateAllocator.Distribute(availableBitrate, candidates);
+
+		this->senderTransportCongestionController->SetResumeBitrate(resumeBitrate);
 	}
 
 	void Transport::ComputeOutgoingDesiredBitrate()

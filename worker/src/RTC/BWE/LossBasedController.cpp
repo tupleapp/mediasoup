@@ -18,6 +18,12 @@ namespace RTC
 		static constexpr int64_t InitHoldDurationUs{ 300 * 1000 };
 		// How long a hold may last no matter how many have piled up.
 		static constexpr int64_t MaxHoldDurationUs{ 60 * 1000 * 1000 };
+		// Average observed loss from which the result of a probe is not trusted, since
+		// streams brought back into that much loss would be dropped right away.
+		static constexpr double MaxLossRatioToProbe{ 0.1 };
+		// How long the latest observation still tells how the link is, which is about
+		// what it takes to fill the window of observations.
+		static constexpr int64_t ObservationTimeoutUs{ 5 * 1000 * 1000 };
 
 		/**
 		 * Loss to expect from a link described by the given pair of values while
@@ -305,6 +311,33 @@ namespace RTC
 
 			this->currentBestEstimate.lossLimitedBitrate = bitrate;
 			this->result = { .bitrate = bitrate, .state = State::DELAY_BASED_ESTIMATE };
+		}
+
+		void LossBasedController::SetProbeBitrate(int64_t bitrate, int64_t nowUs)
+		{
+			MS_TRACE();
+
+			if (
+			  this->result.state != State::DELAY_BASED_ESTIMATE && IsLossLowEnoughToProbe(nowUs) &&
+			  bitrate > this->currentBestEstimate.lossLimitedBitrate)
+			{
+				SetBitrateEstimate(bitrate);
+			}
+		}
+
+		bool LossBasedController::HasRecentObservation(int64_t nowUs) const
+		{
+			MS_TRACE();
+
+			return this->lastSendTimeOfLatestObservationUs.has_value() &&
+			       nowUs - this->lastSendTimeOfLatestObservationUs.value() <= ObservationTimeoutUs;
+		}
+
+		bool LossBasedController::IsLossLowEnoughToProbe(int64_t nowUs) const
+		{
+			MS_TRACE();
+
+			return this->averageReportedLossRatio < MaxLossRatioToProbe || !HasRecentObservation(nowUs);
 		}
 
 		void LossBasedController::UpdateBitrateEstimate(

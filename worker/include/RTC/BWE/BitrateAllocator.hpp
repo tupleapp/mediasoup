@@ -139,8 +139,12 @@ namespace RTC
 			 *   so the caller has nothing to work out beforehand.
 			 * - No candidate may be destroyed while this runs, since the rest are
 			 *   held as plain pointers across the calls made into each one.
+			 *
+			 * @returns The bitrate that would let every candidate run at least at the
+			 *   first point that sends something, or zero when none of them was left
+			 *   sending nothing.
 			 */
-			void Distribute(int64_t availableBitrate, const std::vector<Candidate*>& candidates);
+			int64_t Distribute(int64_t availableBitrate, const std::vector<Candidate*>& candidates);
 
 		private:
 			/**
@@ -174,6 +178,11 @@ namespace RTC
 			 *   even with nothing left to give out.
 			 */
 			static int64_t GetClimbBitrate(const Entry& entry);
+
+			/**
+			 * What `Distribute()` answers, once every candidate holds its point.
+			 */
+			static int64_t GetResumeBitrate(const std::vector<Entry>& entries, int64_t fixedBitrate);
 
 			/**
 			 * Move the starting point of every group of equal weight one position

@@ -239,6 +239,39 @@ SCENARIO("BWE BitrateAllocator", "[bwe][bitrateallocator]")
 		REQUIRE(otherCandidateB.GetBitrate() == 400);
 	}
 
+	SECTION("it tells what it takes for the candidates left with nothing to send again")
+	{
+		RTC::BWE::BitrateAllocator bitrateAllocator;
+
+		TestFixedCandidate fixedCandidate("fixed", /*outputBitrate*/ 300);
+		TestCandidate sendingCandidate("a", /*weight*/ 2, { 100, 200 });
+		TestCandidate droppedCandidateB("b", /*weight*/ 1, { 500 });
+		TestCandidate droppedCandidateC("c", /*weight*/ 1, { 1000 });
+
+		sendingCandidate.SetMaxPoint(1);
+
+		// The second point of the one that keeps sending doesn't count, since it can
+		// go down to the first one. The dropped ones pay the margin of climbing back:
+		// 300 + 100 + 500 * 1.2 + 1000 * 1.2.
+		REQUIRE(
+		  bitrateAllocator.Distribute(
+		    500,
+		    { std::addressof(fixedCandidate),
+				  std::addressof(sendingCandidate),
+				  std::addressof(droppedCandidateB),
+				  std::addressof(droppedCandidateC) }) == 2200);
+		REQUIRE(sendingCandidate.GetBitrate() == 200);
+		REQUIRE(droppedCandidateB.GetBitrate() == 0);
+		REQUIRE(droppedCandidateC.GetBitrate() == 0);
+
+		// And there is nothing to tell once every one of them sends something.
+		REQUIRE(
+		  bitrateAllocator.Distribute(
+		    400, { std::addressof(fixedCandidate), std::addressof(sendingCandidate) }) == 0);
+		REQUIRE(sendingCandidate.GetBitrate() == 100);
+		REQUIRE(bitrateAllocator.Distribute(0, { std::addressof(fixedCandidate) }) == 0);
+	}
+
 	SECTION("what a candidate with a single point puts out comes off the top")
 	{
 		RTC::BWE::BitrateAllocator bitrateAllocator;
